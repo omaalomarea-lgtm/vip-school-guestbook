@@ -1,0 +1,8 @@
+# clasp / Google credentials — never commit
+.clasprc.json
+**/.clasprc.json
+creds.json
+client_secret*.json
+node_modules/
+.DS_Store
+Thumbs.db
