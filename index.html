@@ -66,6 +66,8 @@ main{max-width:980px;margin:0 auto;padding:0 clamp(14px,3vw,28px) 60px}
 .emblem::after{content:"";position:absolute;inset:-7px;border-radius:38px;border:1px dashed rgba(197,160,89,.5)}
 .emblem img{width:84%;height:84%;object-fit:contain}
 .emblem svg{width:66px;height:66px}
+.emblems{display:flex;justify-content:center;align-items:center;gap:clamp(22px,5vw,44px);margin:0 auto 18px}
+.emblems .emblem{margin:0}
 .hero .school{font-size:clamp(22px,3.4vw,30px);font-weight:700;color:var(--emerald);margin:0}
 .hero .title-tag{display:inline-flex;align-items:center;gap:8px;margin:12px 0 6px;font-size:13px;font-weight:600;letter-spacing:0;color:var(--gold-d);
   background:rgba(197,160,89,.12);border:1px solid var(--line);padding:6px 14px;border-radius:99px}
@@ -272,7 +274,7 @@ table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
 <main>
   <!-- ===================== Hero ===================== -->
   <section class="hero">
-    <div class="emblem reveal" id="heroLogo"></div>
+    <div class="emblems reveal"><div class="emblem" id="heroLogo"></div><div class="emblem" id="heroMinistry" style="display:none"></div></div>
     <h1 class="school reveal d1" id="heroSchool">اسم المدرسة</h1>
     <div class="title-tag reveal d1">✦ سجل كبار الزوار والانطباعات الرقمي ✦</div>
     <h2 class="reveal d2"><span id="greet">أهلاً بك ضيفنا الكريم</span></h2>
@@ -413,6 +415,13 @@ table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
             <div class="logo-prev" id="logoPrev"></div>
             <label class="btn ghost" style="cursor:pointer">رفع شعار<input type="file" accept="image/*" id="setLogo" class="sr"></label>
             <button class="btn danger" id="rmLogo">إزالة</button>
+          </div>
+          <div style="height:12px"></div>
+          <label class="f">شعار الوزارة</label>
+          <div class="row">
+            <div class="logo-prev" id="ministryPrev"></div>
+            <label class="btn ghost" style="cursor:pointer">رفع شعار الوزارة<input type="file" accept="image/*" id="setMinistry" class="sr"></label>
+            <button class="btn danger" id="rmMinistry">إزالة</button>
           </div>
         </div>
         <div class="set-card">
@@ -3165,7 +3174,7 @@ const DEFAULTS = {
   welcome:'يسعدنا ويشرّفنا حضوركم الكريم، ونعتز بأن تكون كلماتكم وسام فخرٍ يُخلَّد في سجلّ مسيرتنا.',
   logo:'', mode:'m', pin:'1234',
   principalTitle:'مديرة المدرسة', principalName:'', viceTitle:'وكيلة المدرسة', viceName:'',
-  certShowPrincipal:true, certShowVice:true
+  certShowPrincipal:true, certShowVice:true, ministryLogo:''
 };
 let S = Object.assign({}, DEFAULTS, readJSON(LS.settings, {}));
 if (!S.webAppUrl) S.webAppUrl = DEFAULTS.webAppUrl; // الرابط المدمج افتراضياً
@@ -3227,6 +3236,9 @@ function applyIdentity(){
   $('#footer').textContent = '© ' + new Date().getFullYear() + ' ' + S.schoolName + ' — سجل كبار الزوار والانطباعات الرقمي';
   const logoHTML = S.logo ? '<img alt="شعار المدرسة" src="'+S.logo+'">' : DEFAULT_EMBLEM;
   $('#heroLogo').innerHTML = logoHTML;
+  const mEl = $('#heroMinistry');
+  mEl.innerHTML = S.ministryLogo ? '<img alt="شعار الوزارة" src="'+S.ministryLogo+'">' : '';
+  mEl.style.display = S.ministryLogo ? '' : 'none';
   $('#miniLogo').innerHTML = S.logo ? '<img alt="" src="'+S.logo+'">' : '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2l2.6 5.4 6 .8-4.4 4.2 1.1 5.9L12 15.4l-5.3 2.9 1.1-5.9L3.4 8.2l6-.8z" fill="#C5A059"/></svg>';
 }
 
@@ -3586,23 +3598,26 @@ function renderTable(){
 }
 
 /* --- الإعدادات --- */
-let pendingLogo = null, pendingMode = null;
+let pendingLogo = null, pendingMode = null, pendingMinistry = null;
 function fillSettings(){
   $('#setUrl').value = S.webAppUrl; $('#setSchool').value = S.schoolName; $('#setWelcome').value = S.welcome; $('#setPin').value = '';
   $('#setPrincipalTitle').value = S.principalTitle; $('#setPrincipalName').value = S.principalName;
   $('#setViceTitle').value = S.viceTitle; $('#setViceName').value = S.viceName;
   $('#setCertPrincipal').checked = S.certShowPrincipal !== false; $('#setCertVice').checked = S.certShowVice !== false;
   pendingLogo = S.logo; pendingMode = S.mode; drawLogoPrev();
+  pendingMinistry = S.ministryLogo || ''; drawMinistryPrev();
   $$('#defMode .chip').forEach(c => c.classList.toggle('on', c.dataset.v === pendingMode));
 }
 function drawLogoPrev(){ $('#logoPrev').innerHTML = pendingLogo ? '<img src="'+pendingLogo+'" alt="">' : '<small style="color:var(--muted)">لا يوجد</small>'; }
-function readLogo(file){
+function drawMinistryPrev(){ $('#ministryPrev').innerHTML = pendingMinistry ? '<img src="'+pendingMinistry+'" alt="">' : '<small style="color:var(--muted)">لا يوجد</small>'; }
+function readLogo(file, done){
   const img = new Image(), fr = new FileReader();
   fr.onload = () => { img.onload = () => {
     const max = 360, k = Math.min(1, max/Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    pendingLogo = c.toDataURL('image/png'); drawLogoPrev();
+    const data = c.toDataURL('image/png');
+    if (done) done(data); else { pendingLogo = data; drawLogoPrev(); }
   }; img.src = fr.result; };
   fr.readAsDataURL(file);
 }
@@ -3612,7 +3627,7 @@ function saveSettings(){
   const pin = $('#setPin').value.trim();
   if (pin && !/^\d{4}$/.test(pin)) { toast('رمز PIN يجب أن يكون 4 أرقام', true); return; }
   S.webAppUrl = url; S.schoolName = $('#setSchool').value.trim() || DEFAULTS.schoolName;
-  S.welcome = $('#setWelcome').value.trim() || DEFAULTS.welcome; S.logo = pendingLogo || ''; S.mode = pendingMode || 'm';
+  S.welcome = $('#setWelcome').value.trim() || DEFAULTS.welcome; S.logo = pendingLogo || ''; S.ministryLogo = pendingMinistry || ''; S.mode = pendingMode || 'm';
   if (pin) S.pin = pin;
   S.principalTitle = $('#setPrincipalTitle').value.trim() || DEFAULTS.principalTitle;
   S.principalName  = $('#setPrincipalName').value.trim();
@@ -3738,7 +3753,7 @@ async function certificatePDF(r){
   try{
     await ensureFonts();
     const g = G[r.gender === 'f' ? 'f' : 'm'];
-    const [logo, sig] = await Promise.all([loadImg(S.logo), getSignature(r).then(loadImg)]);
+    const [logo, sig, mlogo] = await Promise.all([loadImg(S.logo), getSignature(r).then(loadImg), loadImg(S.ministryLogo)]);
     const { c, ctx } = newPage(); const cx = PW/2;
     // الخلفية والإطار
     ctx.fillStyle = C.ivory; ctx.fillRect(0,0,PW,PH);
@@ -3750,7 +3765,9 @@ async function certificatePDF(r){
     cornerOrnament(ctx, 84, 84, 1, 1); cornerOrnament(ctx, PW-84, 84, -1, 1); cornerOrnament(ctx, 84, PH-84, 1, -1); cornerOrnament(ctx, PW-84, PH-84, -1, -1);
     // الترويسة
     let y = 120;
-    if (logo){ drawImageFit(ctx, logo, cx-70, y, 140, 140); y += 165; }
+    if (logo && mlogo){ drawImageFit(ctx, logo, cx+25, y, 140, 140); drawImageFit(ctx, mlogo, cx-165, y, 140, 140);
+      ctx.strokeStyle = C.gold; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx, y+20); ctx.lineTo(cx, y+120); ctx.stroke(); y += 165; }
+    else if (logo || mlogo){ drawImageFit(ctx, logo || mlogo, cx-70, y, 140, 140); y += 165; }
     else { starPath(ctx, cx, y+55, 52); ctx.fillStyle = C.gold; ctx.fill(); ctx.beginPath(); ctx.arc(cx, y+58, 18, 0, Math.PI*2); ctx.fillStyle = C.em; ctx.fill(); y += 140; }
     txt(ctx, S.schoolName, cx, y+30, F(700,38), C.em, 'center'); y += 62;
     txt(ctx, 'سجل كبار الزوار والانطباعات الرقمي', cx, y+10, F(500,22), C.goldD, 'center'); y += 40;
@@ -3972,6 +3989,8 @@ function init(){
   $('#recBody').onclick = e => { const b = e.target.closest('[data-cert]'); if (b){ const r = adminRows.find(x => x.id === b.dataset.cert); if (r) certificatePDF(r); } };
   $('#setLogo').onchange = e => e.target.files[0] && readLogo(e.target.files[0]);
   $('#rmLogo').onclick = () => { pendingLogo = ''; drawLogoPrev(); };
+  $('#setMinistry').onchange = e => e.target.files[0] && readLogo(e.target.files[0], d => { pendingMinistry = d; drawMinistryPrev(); });
+  $('#rmMinistry').onclick = () => { pendingMinistry = ''; drawMinistryPrev(); };
   $$('#defMode .chip').forEach(c => c.onclick = () => { pendingMode = c.dataset.v; $$('#defMode .chip').forEach(x => x.classList.toggle('on', x === c)); });
   $('#saveSettings').onclick = saveSettings;
   $('#testUrl').onclick = testUrl;
