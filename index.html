@@ -429,6 +429,10 @@ table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
           <div style="height:10px"></div>
           <label class="f">اسم وكيلة المدرسة</label>
           <input class="input" id="setViceName" maxlength="80" placeholder="مثال: أ. سارة بنت محمد">
+          <div style="height:16px"></div>
+          <label class="f">الإظهار في بطاقة توثيق الزيارة</label>
+          <label style="display:flex;align-items:center;gap:10px;margin:8px 0;cursor:pointer;font-size:17px"><input type="checkbox" id="setCertPrincipal" style="width:22px;height:22px;accent-color:#0F3D3E"> إظهار اسم مديرة المدرسة في البطاقة</label>
+          <label style="display:flex;align-items:center;gap:10px;margin:8px 0;cursor:pointer;font-size:17px"><input type="checkbox" id="setCertVice" style="width:22px;height:22px;accent-color:#0F3D3E"> إظهار اسم وكيلة المدرسة في البطاقة</label>
         </div>
         <div class="set-card">
           <h4>الوضع الافتراضي ورمز الدخول</h4>
@@ -3160,7 +3164,8 @@ const DEFAULTS = {
   webAppUrl:'https://script.google.com/macros/s/AKfycbzXO4YXVAyKtMAi0lVOzg0EXv__gI_K2JbRZSW0x6Cg4FUMFWLACVzyjqS0k5zobtij/exec', schoolName:'مدرسة التميّز النموذجية',
   welcome:'يسعدنا ويشرّفنا حضوركم الكريم، ونعتز بأن تكون كلماتكم وسام فخرٍ يُخلَّد في سجلّ مسيرتنا.',
   logo:'', mode:'m', pin:'1234',
-  principalTitle:'مديرة المدرسة', principalName:'', viceTitle:'وكيلة المدرسة', viceName:''
+  principalTitle:'مديرة المدرسة', principalName:'', viceTitle:'وكيلة المدرسة', viceName:'',
+  certShowPrincipal:true, certShowVice:true
 };
 let S = Object.assign({}, DEFAULTS, readJSON(LS.settings, {}));
 if (!S.webAppUrl) S.webAppUrl = DEFAULTS.webAppUrl; // الرابط المدمج افتراضياً
@@ -3586,6 +3591,7 @@ function fillSettings(){
   $('#setUrl').value = S.webAppUrl; $('#setSchool').value = S.schoolName; $('#setWelcome').value = S.welcome; $('#setPin').value = '';
   $('#setPrincipalTitle').value = S.principalTitle; $('#setPrincipalName').value = S.principalName;
   $('#setViceTitle').value = S.viceTitle; $('#setViceName').value = S.viceName;
+  $('#setCertPrincipal').checked = S.certShowPrincipal !== false; $('#setCertVice').checked = S.certShowVice !== false;
   pendingLogo = S.logo; pendingMode = S.mode; drawLogoPrev();
   $$('#defMode .chip').forEach(c => c.classList.toggle('on', c.dataset.v === pendingMode));
 }
@@ -3612,6 +3618,7 @@ function saveSettings(){
   S.principalName  = $('#setPrincipalName').value.trim();
   S.viceTitle      = $('#setViceTitle').value.trim() || DEFAULTS.viceTitle;
   S.viceName       = $('#setViceName').value.trim();
+  S.certShowPrincipal = $('#setCertPrincipal').checked; S.certShowVice = $('#setCertVice').checked;
   if (saveSettingsLS()){ toast('تم حفظ الإعدادات ✓'); applyIdentity(); updateStatus(); syncQueue(false); }
 }
 async function testUrl(){
@@ -3717,9 +3724,11 @@ async function getSignature(r){
 
 /* --- بطاقة توثيق زيارة فردية --- */
 // خانات اعتماد إدارة المدرسة (المديرة / الوكيلة) — تظهر فقط عند إدخال الاسم
-function officials(){
-  return [[S.principalTitle, S.principalName], [S.viceTitle, S.viceName]]
-    .filter(o => (o[1]||'').trim()).map(o => ({ title: o[0] || '', name: o[1] }));
+// forCert: تطبيق خيارات الإظهار في بطاقة الزيارة (التقرير المجمّع يعرض الاسمين دائماً)
+function officials(forCert){
+  return [[S.principalTitle, S.principalName, !forCert || S.certShowPrincipal !== false],
+          [S.viceTitle, S.viceName, !forCert || S.certShowVice !== false]]
+    .filter(o => o[2] && (o[1]||'').trim()).map(o => ({ title: o[0] || '', name: o[1] }));
 }
 function officialXs(n, left, right){ return n === 1 ? [(left+right)/2] : [right, left]; }
 
@@ -3766,7 +3775,7 @@ async function certificatePDF(r){
     y += 104 + 34;
     const hijri = fmtHijri(r.ts); if (hijri){ txt(ctx, 'الموافق ' + hijri + ' — الساعة ' + fmtTime(r.ts), cx, y, F(400,19), C.muted, 'center'); y += 34; }
     // صندوق الانطباع
-    const offs = officials(), shift = offs.length ? 100 : 0;
+    const offs = officials(true), shift = offs.length ? 100 : 0;
     const qTop = y, qBottom = PH - 470 - shift, qL = 150, qR = PW - 150, qW = qR - qL;
     rrect(ctx, qL, qTop, qW, qBottom-qTop, 26); ctx.fillStyle = 'rgba(15,61,62,.035)'; ctx.fill(); ctx.strokeStyle = 'rgba(15,61,62,.15)'; ctx.lineWidth = 1.2; ctx.stroke();
     txt(ctx, '”', qR - 22, qTop + 96, F(700,120,'serif'), 'rgba(197,160,89,.55)', 'right');
