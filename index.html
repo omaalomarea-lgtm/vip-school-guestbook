@@ -222,6 +222,7 @@ table.rec td.imp{font-family:var(--serif);font-size:16px;line-height:1.7;max-wid
 table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
 .badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;background:rgba(197,160,89,.15);color:var(--gold-d)}
 .badge.pending{background:rgba(192,57,43,.1);color:#a33}
+.mini.del{background:#8a2b2b;margin-inline-start:6px}
 .mini{padding:8px 11px;border-radius:10px;background:var(--emerald);color:#fff;font-size:13px;font-weight:600;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
 .mini svg{width:15px;height:15px}
 .empty{padding:50px 20px;text-align:center;color:var(--muted)}
@@ -3396,6 +3397,10 @@ async function apiSave(rec){
   const res = await fetch(S.webAppUrl, { method:'POST', redirect:'follow', body: JSON.stringify({ action:'save', record:rec }) });
   const j = await res.json(); if (!j.ok) throw new Error(j.error || 'تعذّر الحفظ'); return j;
 }
+async function apiDelete(id){
+  const res = await fetch(S.webAppUrl, { method:'POST', redirect:'follow', body: JSON.stringify({ action:'delete', id:id, pin:S.pin }) });
+  const j = await res.json(); if (!j.ok) throw new Error(j.error || 'تعذّر الحذف'); return j;
+}
 async function syncQueue(manual){
   if (syncing) return;
   if (!S.webAppUrl){ if (manual) toast('أضف رابط Web App من الإعدادات أولاً', true); updateStatus(); return; }
@@ -3533,8 +3538,12 @@ function checkPin(){
 function openAdmin(){
   $('#admin').classList.add('show'); document.body.style.overflow = 'hidden';
   switchTab('records'); fillSettings(); loadAdmin();
+  // تحديث تلقائي كل دقيقة لالتقاط ما حُذف أو أُضيف مباشرة في Google Sheet
+  clearInterval(adminTimer);
+  adminTimer = setInterval(() => { if ($('#admin').classList.contains('show') && $('#tab-records').style.display !== 'none' && !document.hidden) loadAdmin(true); }, 60000);
 }
-function closeAdmin(){ $('#admin').classList.remove('show'); document.body.style.overflow = ''; adminRows = []; }
+let adminTimer = 0;
+function closeAdmin(){ $('#admin').classList.remove('show'); document.body.style.overflow = ''; adminRows = []; clearInterval(adminTimer); }
 function switchTab(t){
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   $('#tab-records').style.display = t==='records' ? '' : 'none';
@@ -3542,12 +3551,18 @@ function switchTab(t){
 }
 
 let adminRows = [];
-async function loadAdmin(){
-  const local = getRecords();
+async function loadAdmin(quiet){
+  let local = getRecords();
   let server = [], note = '';
   if (S.webAppUrl && navigator.onLine){
-    $('#listInfo').textContent = 'جارٍ جلب السجلات من Google Sheets…';
-    try{ server = (await apiGet({ action:'list', pin:S.pin })).records || []; note = 'المصدر: Google Sheets'; }
+    if (!quiet) $('#listInfo').textContent = 'جارٍ جلب السجلات من Google Sheets…';
+    try{
+      server = (await apiGet({ action:'list', pin:S.pin })).records || []; note = 'المصدر: Google Sheets';
+      // مزامنة الحذف: ما حُذف من الجدول يُحذف من النسخ المحلية المُزامَنة (غير المُزامَن يبقى)
+      const live = new Set(server.map(r => r.id));
+      const kept = local.filter(r => !r.synced || live.has(r.id));
+      if (kept.length !== local.length){ setRecords(kept); local = kept; }
+    }
     catch(e){
       note = e.message === 'UNAUTHORIZED' ? 'رمز PIN لا يطابق ADMIN_PIN في Code.gs — تُعرض النسخ المحلية فقط' : 'تعذّر الاتصال بالسجل السحابي — تُعرض النسخ المحلية فقط';
       server = local.filter(r => r.synced);
@@ -3562,6 +3577,20 @@ async function loadAdmin(){
   qt.innerHTML = '<option value="">كل مجالات الزيارة</option>' + types.map(t => '<option>'+esc(t)+'</option>').join('');
   qt.value = cur;
   renderTable();
+}
+async function deleteVisit(id, btn){
+  const r = adminRows.find(x => x.id === id); if (!r) return;
+  const label = (r.serial ? 'رقم ' + r.serial + ' — ' : '') + r.name;
+  if (!confirm('هل تريد حذف زيارة «' + label + '» نهائياً؟\n\nسيُحذف الصف من Google Sheet وتُنقل صورة التوقيع إلى سلة المحذوفات في Drive.')) return;
+  if (!r.pending){
+    if (!S.webAppUrl || !navigator.onLine){ toast('الحذف يحتاج اتصالاً بالإنترنت', true); return; }
+    btn.disabled = true;
+    try{ await apiDelete(id); }
+    catch(e){ btn.disabled = false; toast(e.message === 'UNAUTHORIZED' ? 'رمز PIN لا يطابق ADMIN_PIN — تعذّر الحذف' : 'تعذّر الحذف: ' + e.message, true); return; }
+  }
+  setRecords(getRecords().filter(x => x.id !== id));
+  adminRows = adminRows.filter(x => x.id !== id);
+  renderTable(); toast('تم حذف الزيارة ✓');
 }
 function filtered(){
   const q = $('#qSearch').value.trim().toLowerCase(), t = $('#qType').value, minR = +$('#qRating').value,
@@ -3593,7 +3622,7 @@ function renderTable(){
     '<td><b>'+esc(r.name)+'</b></td><td>'+esc(r.role)+'</td><td><span class="badge">'+esc(r.visitType)+'</span></td>' +
     '<td><span class="s">'+'★'.repeat(+r.rating||0)+'<span style="color:#ddd">'+'★'.repeat(5-(+r.rating||0))+'</span></span></td>' +
     '<td class="imp">'+esc(r.impression)+'</td>' +
-    '<td><button class="mini" data-cert="'+esc(r.id)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>بطاقة PDF</button></td>' +
+    '<td><button class="mini" data-cert="'+esc(r.id)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>بطاقة PDF</button><button class="mini del" data-del="'+esc(r.id)+'" title="حذف الزيارة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>حذف</button></td>' +
   '</tr>').join('');
 }
 
@@ -3986,6 +4015,7 @@ function init(){
   $('#refreshBtn').onclick = loadAdmin;
   $('#syncBtn').onclick = () => syncQueue(true);
   $('#bulkPdf').onclick = bulkPDF;
+  $('#recBody').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b) deleteVisit(b.dataset.del, b); });
   $('#recBody').onclick = e => { const b = e.target.closest('[data-cert]'); if (b){ const r = adminRows.find(x => x.id === b.dataset.cert); if (r) certificatePDF(r); } };
   $('#setLogo').onchange = e => e.target.files[0] && readLogo(e.target.files[0]);
   $('#rmLogo').onclick = () => { pendingLogo = ''; drawLogoPrev(); };

@@ -7,6 +7,7 @@
  *             ?action=list&pin=…   جلب جميع الزيارات (للوحة الإدارة)
  *             ?action=sig&id=…&pin=… جلب صورة توقيع (Base64) لتوليد PDF
  *             ?verify=<معرّف>      صفحة تحقق عامة (يفتحها رمز QR)
+ *  - doPost {action:'delete', id, pin} : حذف زيارة (الصف + نقل صورة التوقيع إلى سلة المحذوفات)
  *
  *  النشر: Deploy > New deployment > Web app
  *         Execute as: Me   |   Who has access: Anyone
@@ -17,8 +18,10 @@ const SPREADSHEET_ID = '11V54AiiSfn_AAzp-ddHfjoeDTtMCYum6NoQIhp1ogCo';
 const SHEET_NAME     = 'الورقة1';
 const FOLDER_NAME    = 'تواقيع_سجل_الزوار_VIP';
 
-// ⚠️ يجب أن يطابق رمز PIN المحفوظ في إعدادات التطبيق (الافتراضي 1234) — غيّره هنا وهناك.
-const ADMIN_PIN      = '1234';
+// ⚠️ يجب أن يطابق رمز PIN المحفوظ في إعدادات التطبيق (الافتراضي 1234).
+// لتغييره دون كتابته في الكود (المستودع عام): محرر Apps Script ← إعدادات المشروع ←
+// خصائص النص البرمجي (Script Properties) ← أضف الخاصية ADMIN_PIN بالقيمة الجديدة.
+const ADMIN_PIN      = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN') || '1234';
 
 // الأعمدة الثمانية المطلوبة + عمودان إضافيان في النهاية (للتحقق عبر QR ومنع التكرار، ولصيغة الزائر/الزائرة)
 const HEADERS = [
@@ -61,6 +64,10 @@ function doPost(e) {
   try {
     lock.waitLock(30000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (body.action === 'delete') {
+      requirePin_(body.pin);
+      return json_(Object.assign({ ok: true }, deleteRecord_(String(body.id || ''))));
+    }
     if (body.action !== 'save' || !body.record) throw new Error('طلب غير صالح');
     const result = saveRecord_(body.record);
     return json_(Object.assign({ ok: true }, result));
@@ -220,6 +227,32 @@ function signatureBase64_(uid) {
   if (!m) return '';
   const blob = DriveApp.getFileById(m[1]).getBlob();
   return 'data:image/png;base64,' + Utilities.base64Encode(blob.getBytes());
+}
+
+/* ------------------------------------------------------------------ */
+/*  الحذف                                                              */
+/* ------------------------------------------------------------------ */
+
+function deleteRecord_(id) {
+  const sh = getSheet_();
+  let row = 0;
+  const m = id.match(/^row-(.+)$/);           // سجل قديم بلا معرّف تحقق: البحث بالرقم التسلسلي
+  if (m) {
+    const last = sh.getLastRow();
+    if (last > 1) {
+      const f = sh.getRange(2, COL.SERIAL, last - 1, 1).createTextFinder(m[1]).matchEntireCell(true).findNext();
+      row = f ? f.getRow() : 0;
+    }
+  } else {
+    row = findRowByUid_(sh, id);
+  }
+  if (!row) return { deleted: false, notFound: true };   // محذوف مسبقاً (مثلاً من الجدول مباشرة)
+  const url = String(sh.getRange(row, COL.SIG).getValue() || '');
+  sh.deleteRow(row);
+  // صورة التوقيع تُنقل إلى سلة محذوفات Drive (قابلة للاسترجاع 30 يوماً)
+  const fm = url.match(/[?&]id=([\w-]+)/) || url.match(/\/d\/([\w-]+)/);
+  if (fm) { try { DriveApp.getFileById(fm[1]).setTrashed(true); } catch (_) {} }
+  return { deleted: true };
 }
 
 function findRowByUid_(sh, uid) {
