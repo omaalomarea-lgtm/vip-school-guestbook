@@ -416,6 +416,21 @@ table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
           </div>
         </div>
         <div class="set-card">
+          <h4>إدارة المدرسة</h4>
+          <p class="h">تظهر الصفة والاسم في خانة الاعتماد ببطاقة التوثيق والتقرير المجمّع. اترك الاسم فارغاً لإخفاء الخانة.</p>
+          <label class="f">صفة مديرة المدرسة</label>
+          <input class="input" id="setPrincipalTitle" maxlength="60" placeholder="مديرة المدرسة">
+          <div style="height:10px"></div>
+          <label class="f">اسم مديرة المدرسة</label>
+          <input class="input" id="setPrincipalName" maxlength="80" placeholder="مثال: أ. نورة بنت عبدالله">
+          <div style="height:16px"></div>
+          <label class="f">صفة وكيلة المدرسة</label>
+          <input class="input" id="setViceTitle" maxlength="60" placeholder="وكيلة المدرسة">
+          <div style="height:10px"></div>
+          <label class="f">اسم وكيلة المدرسة</label>
+          <input class="input" id="setViceName" maxlength="80" placeholder="مثال: أ. سارة بنت محمد">
+        </div>
+        <div class="set-card">
           <h4>الوضع الافتراضي ورمز الدخول</h4>
           <p class="h">رمز PIN هنا يجب أن يطابق قيمة <span class="ltr">ADMIN_PIN</span> في Code.gs حتى تُعرض السجلات السحابية.</p>
           <label class="f">الوضع الافتراضي عند فتح التطبيق</label>
@@ -3144,7 +3159,8 @@ const LS = { settings:'vip_settings_v1', records:'vip_records_v1' };
 const DEFAULTS = {
   webAppUrl:'https://script.google.com/macros/s/AKfycbzXO4YXVAyKtMAi0lVOzg0EXv__gI_K2JbRZSW0x6Cg4FUMFWLACVzyjqS0k5zobtij/exec', schoolName:'مدرسة التميّز النموذجية',
   welcome:'يسعدنا ويشرّفنا حضوركم الكريم، ونعتز بأن تكون كلماتكم وسام فخرٍ يُخلَّد في سجلّ مسيرتنا.',
-  logo:'', mode:'m', pin:'1234'
+  logo:'', mode:'m', pin:'1234',
+  principalTitle:'مديرة المدرسة', principalName:'', viceTitle:'وكيلة المدرسة', viceName:''
 };
 let S = Object.assign({}, DEFAULTS, readJSON(LS.settings, {}));
 if (!S.webAppUrl) S.webAppUrl = DEFAULTS.webAppUrl; // الرابط المدمج افتراضياً
@@ -3568,6 +3584,8 @@ function renderTable(){
 let pendingLogo = null, pendingMode = null;
 function fillSettings(){
   $('#setUrl').value = S.webAppUrl; $('#setSchool').value = S.schoolName; $('#setWelcome').value = S.welcome; $('#setPin').value = '';
+  $('#setPrincipalTitle').value = S.principalTitle; $('#setPrincipalName').value = S.principalName;
+  $('#setViceTitle').value = S.viceTitle; $('#setViceName').value = S.viceName;
   pendingLogo = S.logo; pendingMode = S.mode; drawLogoPrev();
   $$('#defMode .chip').forEach(c => c.classList.toggle('on', c.dataset.v === pendingMode));
 }
@@ -3590,6 +3608,10 @@ function saveSettings(){
   S.webAppUrl = url; S.schoolName = $('#setSchool').value.trim() || DEFAULTS.schoolName;
   S.welcome = $('#setWelcome').value.trim() || DEFAULTS.welcome; S.logo = pendingLogo || ''; S.mode = pendingMode || 'm';
   if (pin) S.pin = pin;
+  S.principalTitle = $('#setPrincipalTitle').value.trim() || DEFAULTS.principalTitle;
+  S.principalName  = $('#setPrincipalName').value.trim();
+  S.viceTitle      = $('#setViceTitle').value.trim() || DEFAULTS.viceTitle;
+  S.viceName       = $('#setViceName').value.trim();
   if (saveSettingsLS()){ toast('تم حفظ الإعدادات ✓'); applyIdentity(); updateStatus(); syncQueue(false); }
 }
 async function testUrl(){
@@ -3694,6 +3716,13 @@ async function getSignature(r){
 }
 
 /* --- بطاقة توثيق زيارة فردية --- */
+// خانات اعتماد إدارة المدرسة (المديرة / الوكيلة) — تظهر فقط عند إدخال الاسم
+function officials(){
+  return [[S.principalTitle, S.principalName], [S.viceTitle, S.viceName]]
+    .filter(o => (o[1]||'').trim()).map(o => ({ title: o[0] || '', name: o[1] }));
+}
+function officialXs(n, left, right){ return n === 1 ? [(left+right)/2] : [right, left]; }
+
 async function certificatePDF(r){
   if (!libsReady()) return;
   busy(true, 'جارٍ إعداد بطاقة التوثيق…');
@@ -3737,7 +3766,8 @@ async function certificatePDF(r){
     y += 104 + 34;
     const hijri = fmtHijri(r.ts); if (hijri){ txt(ctx, 'الموافق ' + hijri + ' — الساعة ' + fmtTime(r.ts), cx, y, F(400,19), C.muted, 'center'); y += 34; }
     // صندوق الانطباع
-    const qTop = y, qBottom = PH - 470, qL = 150, qR = PW - 150, qW = qR - qL;
+    const offs = officials(), shift = offs.length ? 100 : 0;
+    const qTop = y, qBottom = PH - 470 - shift, qL = 150, qR = PW - 150, qW = qR - qL;
     rrect(ctx, qL, qTop, qW, qBottom-qTop, 26); ctx.fillStyle = 'rgba(15,61,62,.035)'; ctx.fill(); ctx.strokeStyle = 'rgba(15,61,62,.15)'; ctx.lineWidth = 1.2; ctx.stroke();
     txt(ctx, '”', qR - 22, qTop + 96, F(700,120,'serif'), 'rgba(197,160,89,.55)', 'right');
     txt(ctx, '“', qL + 22, qBottom - 6, F(700,120,'serif'), 'rgba(197,160,89,.55)', 'left');
@@ -3747,7 +3777,7 @@ async function certificatePDF(r){
     let ly = qTop + 70 + (availH - lines.length*lh)/2 + lh*0.7;
     lines.forEach(l => { txt(ctx, l, cx, ly, ctx.font, C.ink, 'center'); ly += lh; });
     // التوقيع و QR
-    const fy = PH - 420;
+    const fy = PH - 420 - shift;
     txt(ctx, g.sign, PW-260, fy+10, F(600,21), C.muted, 'center');
     if (sig) drawImageFit(ctx, sig, PW-430, fy+24, 340, 170);
     else txt(ctx, '(التوقيع محفوظ في السجل)', PW-260, fy+110, F(400,18), C.muted, 'center');
@@ -3762,6 +3792,14 @@ async function certificatePDF(r){
     const qr = qrCanvas(verifyText(r), 190);
     if (qr){ ctx.drawImage(qr, 140, fy+24, 190, 190); ctx.strokeStyle = C.gold; ctx.lineWidth = 1.5; ctx.strokeRect(134, fy+18, 202, 202); }
     txt(ctx, 'امسح الرمز للتحقق', 235, fy+252, F(600,18), C.muted, 'center');
+    // اعتماد إدارة المدرسة
+    if (offs.length){
+      const xs = officialXs(offs.length, cx-300, cx+300);
+      offs.forEach((o, i) => {
+        txt(ctx, o.title, xs[i], PH-222, F(600,19), C.muted, 'center');
+        txt(ctx, o.name, xs[i], PH-186, F(700,23), C.em, 'center');
+      });
+    }
     // التذييل
     const ref = r.serial ? ('الرقم التسلسلي: ' + r.serial + '   •   ') : '';
     txt(ctx, ref + 'رقم التحقق: ' + String(r.id).slice(0,8).toUpperCase(), cx, PH-112, F(500,18), C.em2, 'center');
@@ -3857,6 +3895,21 @@ async function bulkPDF(){
       ctx.strokeStyle = '#F1ECE1'; cols.forEach((c,i) => { if (i){ ctx.beginPath(); ctx.moveTo(colX[i], y); ctx.lineTo(colX[i], y+h); ctx.stroke(); } });
       y += h;
     });
+    // خانة اعتماد إدارة المدرسة في نهاية التقرير
+    const offs = officials();
+    if (offs.length){
+      if (y + 230 > bottom){ page = newPage(); ctx = page.ctx; pages.push(page); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,PW,PH); y = 120; }
+      y += 70;
+      txt(ctx, 'الاعتماد', R0, y, F(700,22), C.em); y += 56;
+      const xs = officialXs(offs.length, M+230, R0-230);
+      offs.forEach((o, i) => {
+        txt(ctx, o.title, xs[i], y, F(600,20), C.muted, 'center');
+        txt(ctx, o.name, xs[i], y+38, F(700,23), C.em, 'center');
+        ctx.strokeStyle = C.gold; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(xs[i]-150, y+110); ctx.lineTo(xs[i]+150, y+110); ctx.stroke();
+        txt(ctx, 'التوقيع', xs[i], y+138, F(400,16), C.muted, 'center');
+      });
+      y += 150;
+    }
     // التذييل وترقيم الصفحات
     pages.forEach((p, i) => {
       const x = p.ctx; x.strokeStyle = C.gold; x.lineWidth = 1.5; x.beginPath(); x.moveTo(M, PH-70); x.lineTo(R0, PH-70); x.stroke();
