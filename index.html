@@ -446,11 +446,11 @@ table.rec td .s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
         </div>
         <div class="set-card">
           <h4>الوضع الافتراضي ورمز الدخول</h4>
-          <p class="h">رمز PIN هنا يجب أن يطابق قيمة <span class="ltr">ADMIN_PIN</span> في Code.gs حتى تُعرض السجلات السحابية.</p>
+          <p class="h">جميع الإعدادات والشعارات تُحفظ في الخادم وتظهر تلقائياً على كل جهاز يفتح الرابط. رمز PIN يُحفظ مشفّراً على الخادم فقط ولا يظهر في الرابط أو الكود.</p>
           <label class="f">الوضع الافتراضي عند فتح التطبيق</label>
           <div class="chips" id="defMode"><button type="button" class="chip" data-v="m">الزائرون</button><button type="button" class="chip" data-v="f">الزائرات</button></div>
           <div style="height:14px"></div>
-          <label class="f">رمز PIN جديد (4 أرقام)</label>
+          <label class="f">رمز PIN جديد (4 أرقام) — اتركه فارغاً للإبقاء على الرمز الحالي</label>
           <input class="input ltr" id="setPin" inputmode="numeric" maxlength="4" placeholder="••••" style="max-width:200px">
         </div>
         <div class="row"><button class="btn primary" id="saveSettings">حفظ الإعدادات</button><button class="btn danger" id="clearLocal">حذف النسخ المحلية المُزامَنة</button></div>
@@ -3173,12 +3173,18 @@ const LS = { settings:'vip_settings_v1', records:'vip_records_v1' };
 const DEFAULTS = {
   webAppUrl:'https://script.google.com/macros/s/AKfycbzXO4YXVAyKtMAi0lVOzg0EXv__gI_K2JbRZSW0x6Cg4FUMFWLACVzyjqS0k5zobtij/exec', schoolName:'مدرسة التميّز النموذجية',
   welcome:'يسعدنا ويشرّفنا حضوركم الكريم، ونعتز بأن تكون كلماتكم وسام فخرٍ يُخلَّد في سجلّ مسيرتنا.',
-  logo:'', mode:'m', pin:'1234',
+  logo:'', mode:'m',
   principalTitle:'مديرة المدرسة', principalName:'', viceTitle:'وكيلة المدرسة', viceName:'',
   certShowPrincipal:true, certShowVice:true, ministryLogo:''
 };
 let S = Object.assign({}, DEFAULTS, readJSON(LS.settings, {}));
 if (!S.webAppUrl) S.webAppUrl = DEFAULTS.webAppUrl; // الرابط المدمج افتراضياً
+delete S.pin; // رمز PIN لم يعد يُحفظ على الجهاز — يتحقق منه الخادم فقط
+// الإعدادات المشتركة بين جميع الأجهزة (تُحفظ في الخادم، ونسخة محلية للعمل دون اتصال)
+const SHARED_KEYS = ['schoolName','welcome','logo','ministryLogo','mode','principalTitle','principalName','viceTitle','viceName','certShowPrincipal','certShowVice'];
+let adminPin = '';          // يُحفظ في الذاكرة فقط أثناء جلسة الإدارة
+let pinIsDefault = false;   // الخادم ما زال على الرمز الافتراضي
+let serverHasSettings = null;
 let mode = S.mode;
 
 function readJSON(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
@@ -3397,9 +3403,49 @@ async function apiSave(rec){
   const res = await fetch(S.webAppUrl, { method:'POST', redirect:'follow', body: JSON.stringify({ action:'save', record:rec }) });
   const j = await res.json(); if (!j.ok) throw new Error(j.error || 'تعذّر الحفظ'); return j;
 }
-async function apiDelete(id){
-  const res = await fetch(S.webAppUrl, { method:'POST', redirect:'follow', body: JSON.stringify({ action:'delete', id:id, pin:S.pin }) });
-  const j = await res.json(); if (!j.ok) throw new Error(j.error || 'تعذّر الحذف'); return j;
+async function apiPost(body){
+  const res = await fetch(S.webAppUrl, { method:'POST', redirect:'follow', body: JSON.stringify(body) });
+  const j = await res.json(); if (!j.ok) throw new Error(j.error || 'خطأ في الخادم'); return j;
+}
+const apiDelete = id => apiPost({ action:'delete', id:id, pin:adminPin });
+function pinError(e){
+  return e.message === 'UNAUTHORIZED' ? 'رمز PIN غير صحيح' :
+         e.message === 'LOCKED' ? 'أُوقفت المحاولات 15 دقيقة بسبب تكرار الرمز الخاطئ' : e.message;
+}
+// بصمة محلية لآخر رمز تحقّق منه الخادم — لفتح لوحة الإدارة دون اتصال فقط
+async function pinFingerprint(pin){
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('vip-guestbook:' + pin));
+  return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2,'0')).join('');
+}
+async function offlinePinOk(pin){
+  const saved = localStorage.getItem('vip_pin_fp_v1');
+  if (saved) { try{ return saved === await pinFingerprint(pin); }catch(e){ return false; } }
+  return pin === '1234';
+}
+async function rememberPin(pin){ try{ localStorage.setItem('vip_pin_fp_v1', await pinFingerprint(pin)); }catch(e){} }
+
+/* --- الإعدادات المشتركة: جلبها من الخادم عند الفتح، ورفعها عند الحفظ --- */
+function sharedSettings(){ const o = {}; SHARED_KEYS.forEach(k => o[k] = S[k]); return o; }
+async function loadSharedSettings(){
+  if (!S.webAppUrl || !navigator.onLine) return;
+  try{
+    const j = await apiGet({ action:'settings' });
+    pinIsDefault = !!j.pinIsDefault;
+    serverHasSettings = !!j.settings;
+    if (!j.settings) return;
+    const before = JSON.stringify(sharedSettings());
+    SHARED_KEYS.forEach(k => { if (j.settings[k] !== undefined) S[k] = j.settings[k]; });
+    S.settingsUpdatedAt = j.settings.updatedAt || '';
+    if (JSON.stringify(sharedSettings()) !== before){
+      saveSettingsLS(); applyIdentity();
+      if (S.mode !== mode && !$('#admin').classList.contains('show')) setMode(S.mode);
+    }
+  }catch(e){ console.warn('settings', e); }
+}
+async function uploadSharedSettings(newPin){
+  const j = await apiPost({ action:'saveSettings', pin:adminPin, settings:sharedSettings(), newPin:newPin || '' });
+  S.settingsUpdatedAt = j.updatedAt; pinIsDefault = !!j.pinIsDefault; serverHasSettings = true; saveSettingsLS();
+  return j;
 }
 async function syncQueue(manual){
   if (syncing) return;
@@ -3531,9 +3577,30 @@ function buildKeypad(){
     if (pinBuf.length === 4) setTimeout(checkPin, 150);
   };
 }
-function checkPin(){
-  if (pinBuf === String(S.pin)){ $('#pinModal').classList.remove('show'); openAdmin(); }
-  else { const d = $('#pinDots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); pinBuf=''; setTimeout(drawPin, 300); }
+async function checkPin(){
+  const pin = pinBuf; let ok = false, msg = '', verified = false;
+  if (S.webAppUrl && navigator.onLine){
+    busy(true, 'جارٍ التحقق من الرمز…');
+    try{ const j = await apiPost({ action:'auth', pin:pin }); ok = verified = true; pinIsDefault = !!j.pinIsDefault; }
+    catch(e){
+      if (e.message === 'UNAUTHORIZED' || e.message === 'LOCKED') msg = pinError(e);
+      else { ok = await offlinePinOk(pin); if (!ok) msg = 'تعذّر التحقق من الخادم'; }
+    }
+    busy(false);
+  } else ok = await offlinePinOk(pin);
+  if (ok){
+    adminPin = pin; if (verified) rememberPin(pin);
+    $('#pinModal').classList.remove('show'); openAdmin();
+    // ترحيل أول مرة: إن لم تكن في الخادم إعدادات بعد، تُرفع إعدادات هذا الجهاز تلقائياً
+    const customized = S.logo || S.ministryLogo || S.principalName || S.viceName || S.schoolName !== DEFAULTS.schoolName || S.welcome !== DEFAULTS.welcome;
+    if (verified && serverHasSettings === false && customized){
+      uploadSharedSettings().then(() => toast('تم رفع إعدادات هذا الجهاز وشعاراته إلى الخادم ✓ ستظهر على جميع الأجهزة')).catch(e => console.warn(e));
+    }
+    if (verified && pinIsDefault) setTimeout(() => toast('⚠️ ما زال رمز PIN الافتراضي 1234 مفعّلاً — غيّره من «الإعدادات»', true), 900);
+  } else {
+    if (msg) toast(msg, true);
+    const d = $('#pinDots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); pinBuf=''; setTimeout(drawPin, 300);
+  }
 }
 function openAdmin(){
   $('#admin').classList.add('show'); document.body.style.overflow = 'hidden';
@@ -3543,7 +3610,7 @@ function openAdmin(){
   adminTimer = setInterval(() => { if ($('#admin').classList.contains('show') && $('#tab-records').style.display !== 'none' && !document.hidden) loadAdmin(true); }, 60000);
 }
 let adminTimer = 0;
-function closeAdmin(){ $('#admin').classList.remove('show'); document.body.style.overflow = ''; adminRows = []; clearInterval(adminTimer); }
+function closeAdmin(){ $('#admin').classList.remove('show'); document.body.style.overflow = ''; adminRows = []; clearInterval(adminTimer); adminPin = ''; }
 function switchTab(t){
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   $('#tab-records').style.display = t==='records' ? '' : 'none';
@@ -3557,14 +3624,14 @@ async function loadAdmin(quiet){
   if (S.webAppUrl && navigator.onLine){
     if (!quiet) $('#listInfo').textContent = 'جارٍ جلب السجلات من Google Sheets…';
     try{
-      server = (await apiGet({ action:'list', pin:S.pin })).records || []; note = 'المصدر: Google Sheets';
+      server = (await apiGet({ action:'list', pin:adminPin })).records || []; note = 'المصدر: Google Sheets';
       // مزامنة الحذف: ما حُذف من الجدول يُحذف من النسخ المحلية المُزامَنة (غير المُزامَن يبقى)
       const live = new Set(server.map(r => r.id));
       const kept = local.filter(r => !r.synced || live.has(r.id));
       if (kept.length !== local.length){ setRecords(kept); local = kept; }
     }
     catch(e){
-      note = e.message === 'UNAUTHORIZED' ? 'رمز PIN لا يطابق ADMIN_PIN في Code.gs — تُعرض النسخ المحلية فقط' : 'تعذّر الاتصال بالسجل السحابي — تُعرض النسخ المحلية فقط';
+      note = (e.message === 'UNAUTHORIZED' || e.message === 'LOCKED') ? pinError(e) + ' — تُعرض النسخ المحلية فقط' : 'تعذّر الاتصال بالسجل السحابي — تُعرض النسخ المحلية فقط';
       server = local.filter(r => r.synced);
     }
   } else { server = local.filter(r => r.synced); note = S.webAppUrl ? 'غير متصل — تُعرض النسخ المحلية' : 'لم يُضبط رابط Web App — تُعرض النسخ المحلية'; }
@@ -3586,7 +3653,7 @@ async function deleteVisit(id, btn){
     if (!S.webAppUrl || !navigator.onLine){ toast('الحذف يحتاج اتصالاً بالإنترنت', true); return; }
     btn.disabled = true;
     try{ await apiDelete(id); }
-    catch(e){ btn.disabled = false; toast(e.message === 'UNAUTHORIZED' ? 'رمز PIN لا يطابق ADMIN_PIN — تعذّر الحذف' : 'تعذّر الحذف: ' + e.message, true); return; }
+    catch(e){ btn.disabled = false; toast('تعذّر الحذف: ' + pinError(e), true); return; }
   }
   setRecords(getRecords().filter(x => x.id !== id));
   adminRows = adminRows.filter(x => x.id !== id);
@@ -3650,20 +3717,31 @@ function readLogo(file, done){
   }; img.src = fr.result; };
   fr.readAsDataURL(file);
 }
-function saveSettings(){
+async function saveSettings(){
   const url = $('#setUrl').value.trim();
   if (url && !/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('الرابط لا يبدو رابط Google Apps Script صحيحاً', true); return; }
   const pin = $('#setPin').value.trim();
   if (pin && !/^\d{4}$/.test(pin)) { toast('رمز PIN يجب أن يكون 4 أرقام', true); return; }
   S.webAppUrl = url; S.schoolName = $('#setSchool').value.trim() || DEFAULTS.schoolName;
   S.welcome = $('#setWelcome').value.trim() || DEFAULTS.welcome; S.logo = pendingLogo || ''; S.ministryLogo = pendingMinistry || ''; S.mode = pendingMode || 'm';
-  if (pin) S.pin = pin;
   S.principalTitle = $('#setPrincipalTitle').value.trim() || DEFAULTS.principalTitle;
   S.principalName  = $('#setPrincipalName').value.trim();
   S.viceTitle      = $('#setViceTitle').value.trim() || DEFAULTS.viceTitle;
   S.viceName       = $('#setViceName').value.trim();
   S.certShowPrincipal = $('#setCertPrincipal').checked; S.certShowVice = $('#setCertVice').checked;
-  if (saveSettingsLS()){ toast('تم حفظ الإعدادات ✓'); applyIdentity(); updateStatus(); syncQueue(false); }
+  if (!saveSettingsLS()) return;
+  applyIdentity(); updateStatus(); syncQueue(false);
+  if (!S.webAppUrl || !navigator.onLine){
+    toast(pin ? 'تغيير رمز PIN يحتاج اتصالاً بالإنترنت — حُفظت بقية الإعدادات على هذا الجهاز فقط' : 'حُفظت على هذا الجهاز — ستحتاج حفظها مجدداً عند الاتصال لتظهر على الأجهزة الأخرى', true);
+    return;
+  }
+  busy(true, 'جارٍ حفظ الإعدادات على الخادم…');
+  try{
+    await uploadSharedSettings(pin);
+    if (pin){ adminPin = pin; rememberPin(pin); $('#setPin').value = ''; }
+    toast(pin ? 'تم الحفظ وتغيير رمز PIN على جميع الأجهزة ✓' : 'تم حفظ الإعدادات ومزامنتها مع جميع الأجهزة ✓');
+  }catch(e){ toast('حُفظت على هذا الجهاز فقط — تعذّر الرفع: ' + pinError(e), true); }
+  busy(false);
 }
 async function testUrl(){
   const url = $('#setUrl').value.trim(); if (!url) { toast('أدخل الرابط أولاً', true); return; }
@@ -3762,7 +3840,7 @@ function savePdf(pages, name){
 async function getSignature(r){
   if (r.signature) return r.signature;
   const loc = getRecords().find(x => x.id === r.id); if (loc && loc.signature) return loc.signature;
-  if (S.webAppUrl && r.sigUrl){ try{ return (await apiGet({ action:'sig', id:r.id, pin:S.pin })).data; }catch(e){ console.warn(e); } }
+  if (S.webAppUrl && r.sigUrl){ try{ return (await apiGet({ action:'sig', id:r.id, pin:adminPin })).data; }catch(e){ console.warn(e); } }
   return null;
 }
 
@@ -4032,6 +4110,9 @@ function init(){
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncQueue(false); });
   setInterval(() => syncQueue(false), 60000);
   updateStatus();
+  loadSharedSettings();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSharedSettings(); });
+  window.addEventListener('online', loadSharedSettings);
   setTimeout(() => syncQueue(false), 1500);
 }
 document.addEventListener('DOMContentLoaded', init);

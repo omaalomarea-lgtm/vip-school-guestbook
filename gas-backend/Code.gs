@@ -8,6 +8,9 @@
  *             ?action=sig&id=…&pin=… جلب صورة توقيع (Base64) لتوليد PDF
  *             ?verify=<معرّف>      صفحة تحقق عامة (يفتحها رمز QR)
  *  - doPost {action:'delete', id, pin} : حذف زيارة (الصف + نقل صورة التوقيع إلى سلة المحذوفات)
+ *  - doPost {action:'auth', pin}         : التحقق من رمز الإدارة
+ *  - doPost {action:'saveSettings', pin, settings, newPin?} : حفظ الإعدادات المشتركة / تغيير الرمز
+ *  - doGet  ?action=settings            : الإعدادات المشتركة (بيانات عرض فقط)
  *
  *  النشر: Deploy > New deployment > Web app
  *         Execute as: Me   |   Who has access: Anyone
@@ -18,10 +21,15 @@ const SPREADSHEET_ID = '11V54AiiSfn_AAzp-ddHfjoeDTtMCYum6NoQIhp1ogCo';
 const SHEET_NAME     = 'الورقة1';
 const FOLDER_NAME    = 'تواقيع_سجل_الزوار_VIP';
 
-// ⚠️ يجب أن يطابق رمز PIN المحفوظ في إعدادات التطبيق (الافتراضي 1234).
-// لتغييره دون كتابته في الكود (المستودع عام): محرر Apps Script ← إعدادات المشروع ←
-// خصائص النص البرمجي (Script Properties) ← أضف الخاصية ADMIN_PIN بالقيمة الجديدة.
-const ADMIN_PIN      = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN') || '1234';
+// رمز الإدارة (PIN) يُحفظ على الخادم فقط بصيغة مُجزّأة (SHA-256 + ملح) في Script Properties:
+//   ADMIN_PIN_HASH / ADMIN_PIN_SALT — يُضبطان من شاشة الإعدادات في التطبيق.
+// قبل أول تغيير: يُقبل ADMIN_PIN (إن أُضيف يدوياً في Script Properties) وإلا الرمز الافتراضي 1234.
+// لا يُعاد الرمز أبداً في أي استجابة.
+const DEFAULT_PIN    = '1234';
+const SETTINGS_FILE  = 'vip_app_settings.json';
+// الإعدادات المشتركة بين جميع الأجهزة (بيانات عرض فقط — لا أسرار)
+const SHARED_KEYS = ['schoolName', 'welcome', 'logo', 'ministryLogo', 'mode', 'principalTitle', 'principalName',
+                     'viceTitle', 'viceName', 'certShowPrincipal', 'certShowVice'];
 
 // الأعمدة الثمانية المطلوبة + عمودان إضافيان في النهاية (للتحقق عبر QR ومنع التكرار، ولصيغة الزائر/الزائرة)
 const HEADERS = [
@@ -41,6 +49,9 @@ function doGet(e) {
     if (p.verify) return verifyPage_(String(p.verify));
 
     const action = p.action || 'ping';
+    if (action === 'settings') {
+      return json_({ ok: true, settings: readSettings_(), pinIsDefault: pinIsDefault_() });
+    }
     if (action === 'ping') {
       const sh = getSheet_();
       return json_({ ok: true, sheet: SHEET_NAME, rows: Math.max(sh.getLastRow() - 1, 0) });
@@ -64,6 +75,16 @@ function doPost(e) {
   try {
     lock.waitLock(30000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (body.action === 'auth') {
+      requirePin_(body.pin);
+      return json_({ ok: true, pinIsDefault: pinIsDefault_() });
+    }
+    if (body.action === 'saveSettings') {
+      requirePin_(body.pin);
+      const updatedAt = writeSettings_(body.settings || {});
+      if (body.newPin) setPin_(String(body.newPin));
+      return json_({ ok: true, updatedAt: updatedAt, pinIsDefault: pinIsDefault_() });
+    }
     if (body.action === 'delete') {
       requirePin_(body.pin);
       return json_(Object.assign({ ok: true }, deleteRecord_(String(body.id || ''))));
@@ -313,8 +334,95 @@ function verifyPage_(uid) {
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
+/* ------------------------------------------------------------------ */
+/*  رمز الإدارة                                                        */
+/* ------------------------------------------------------------------ */
+
+function props_() { return PropertiesService.getScriptProperties(); }
+function hashPin_(pin, salt) {
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pin, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(d);
+}
+function pinIsDefault_() {
+  const p = props_();
+  return !p.getProperty('ADMIN_PIN_HASH') && !p.getProperty('ADMIN_PIN');
+}
+function checkPin_(pin) {
+  const p = props_();
+  const h = p.getProperty('ADMIN_PIN_HASH');
+  if (h) return hashPin_(String(pin || ''), p.getProperty('ADMIN_PIN_SALT') || '') === h;
+  return String(pin || '') === String(p.getProperty('ADMIN_PIN') || DEFAULT_PIN);
+}
+// حماية من التخمين: 10 محاولات خاطئة تُوقف التحقق 15 دقيقة
 function requirePin_(pin) {
-  if (String(pin || '') !== String(ADMIN_PIN)) throw new Error('UNAUTHORIZED');
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('pin_fail') || 0);
+  if (fails >= 10) throw new Error('LOCKED');
+  if (!checkPin_(pin)) { cache.put('pin_fail', String(fails + 1), 900); throw new Error('UNAUTHORIZED'); }
+  if (fails) cache.remove('pin_fail');
+}
+function setPin_(pin) {
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('رمز PIN يجب أن يكون من 4 إلى 8 أرقام');
+  const salt = Utilities.getUuid();
+  props_().setProperties({ ADMIN_PIN_HASH: hashPin_(pin, salt), ADMIN_PIN_SALT: salt });
+  props_().deleteProperty('ADMIN_PIN');
+}
+
+/* ------------------------------------------------------------------ */
+/*  الإعدادات المشتركة (ملف JSON في مجلد التواقيع على Drive)            */
+/* ------------------------------------------------------------------ */
+
+function settingsFile_() {
+  const p = props_();
+  const id = p.getProperty('SETTINGS_FILE_ID');
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) return f; } catch (_) {} }
+  const it = getFolder_().getFilesByName(SETTINGS_FILE);
+  if (it.hasNext()) { const f = it.next(); p.setProperty('SETTINGS_FILE_ID', f.getId()); return f; }
+  return null;
+}
+function readSettings_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('app_settings');
+  if (c) { try { return JSON.parse(c); } catch (_) {} }
+  const f = settingsFile_();
+  if (!f) return null;
+  try {
+    const txt = f.getBlob().getDataAsString('UTF-8');
+    if (txt.length < 95000) { try { cache.put('app_settings', txt, 600); } catch (_) {} }
+    return JSON.parse(txt);
+  } catch (_) { return null; }
+}
+function cleanImage_(v) {
+  v = String(v || '');
+  if (!v) return '';
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(v)) throw new Error('صيغة الشعار غير صالحة');
+  if (v.length > 600000) throw new Error('حجم الشعار كبير جداً');
+  return v;
+}
+function writeSettings_(src) {
+  const s = {
+    schoolName:        clean_(src.schoolName, 80),
+    welcome:           clean_(src.welcome, 240),
+    logo:              cleanImage_(src.logo),
+    ministryLogo:      cleanImage_(src.ministryLogo),
+    mode:              src.mode === 'f' ? 'f' : 'm',
+    principalTitle:    clean_(src.principalTitle, 60),
+    principalName:     clean_(src.principalName, 80),
+    viceTitle:         clean_(src.viceTitle, 60),
+    viceName:          clean_(src.viceName, 80),
+    certShowPrincipal: src.certShowPrincipal !== false,
+    certShowVice:      src.certShowVice !== false,
+    updatedAt:         new Date().toISOString()
+  };
+  const json = JSON.stringify(s);
+  const f = settingsFile_();
+  if (f) f.setContent(json);
+  else {
+    const nf = getFolder_().createFile(SETTINGS_FILE, json, 'application/json');
+    props_().setProperty('SETTINGS_FILE_ID', nf.getId());
+  }
+  try { CacheService.getScriptCache().remove('app_settings'); } catch (_) {}
+  return s.updatedAt;
 }
 function clean_(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 500); }
 // منع حقن الصيغ في الجدول (=, +, -, @)
