@@ -57,4 +57,6 @@ clasp open                     # فتح محرر Apps Script
 - Web App URL: https://script.google.com/macros/s/AKfycbzXO4YXVAyKtMAi0lVOzg0EXv__gI_K2JbRZSW0x6Cg4FUMFWLACVzyjqS0k5zobtij/exec
 - ملاحظة: `clasp create` أنشأ جدولاً حاوياً جديداً فارغاً (`1PqCq2BJ78Gf3SvXGhjy58XS7SvLfgH7c6ANO-tAOP98`) والسكربت مرتبط به، لكن الكود يكتب في الجدول المستهدف عبر `SPREADSHEET_ID`.
 - تحديث دون تغيير الرابط: `cd gas-backend; clasp push; clasp deploy -i AKfycbzXO4YXVAyKtMAi0lVOzg0EXv__gI_K2JbRZSW0x6Cg4FUMFWLACVzyjqS0k5zobtij -d "وصف"`
-- الواجهة المنشورة: https://omaalomarea-lgtm.github.io/vip-school-guestbook/
+- الواجهة المنشورة (الرابط الرسمي): https://vip-school-guestbook.pages.dev/ — مشروع Cloudflare Pages «vip-school-guestbook» (Pages كلاسيكي، ليس Worker).
+- نشر الواجهة: انسخ `index.html` وحده إلى مجلد مؤقت خارج المستودع ثم: `npx wrangler pages deploy <المجلد> --project-name vip-school-guestbook --branch main` (لا تشغّل wrangler من جذر المستودع: يضيف ملفات إعداد).
+- النسخة القديمة على GitHub Pages: https://omaalomarea-lgtm.github.io/vip-school-guestbook/

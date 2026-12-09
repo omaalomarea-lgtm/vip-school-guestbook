@@ -3420,7 +3420,7 @@ async function pinFingerprint(pin){
 async function offlinePinOk(pin){
   const saved = localStorage.getItem('vip_pin_fp_v1');
   if (saved) { try{ return saved === await pinFingerprint(pin); }catch(e){ return false; } }
-  return pin === '1234';
+  return false; // أول دخول للإدارة يتطلب الاتصال بالخادم
 }
 async function rememberPin(pin){ try{ localStorage.setItem('vip_pin_fp_v1', await pinFingerprint(pin)); }catch(e){} }
 
@@ -3596,7 +3596,7 @@ async function checkPin(){
     if (verified && serverHasSettings === false && customized){
       uploadSharedSettings().then(() => toast('تم رفع إعدادات هذا الجهاز وشعاراته إلى الخادم ✓ ستظهر على جميع الأجهزة')).catch(e => console.warn(e));
     }
-    if (verified && pinIsDefault) setTimeout(() => toast('⚠️ ما زال رمز PIN الافتراضي 1234 مفعّلاً — غيّره من «الإعدادات»', true), 900);
+    if (verified && pinIsDefault) setTimeout(() => toast('⚠️ ما زال رمز PIN الافتراضي مفعّلاً — غيّره من «الإعدادات»', true), 900);
   } else {
     if (msg) toast(msg, true);
     const d = $('#pinDots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); pinBuf=''; setTimeout(drawPin, 300);
